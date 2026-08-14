@@ -84,5 +84,5 @@ GUI: Python server (`gui/server/server.py`, Strawberry schema in `gui/server/gra
 - **`uv.lock` is CI-verified** (`uv lock --locked`) — regenerate and commit it when changing requirements files.
 - Pre-commit hooks are available: `pip install pre-commit && pre-commit install` (ruff fix/format/isort + basic file checks).
 - Tests use pytest defaults (no config file); both `*_test.py` and `test_*.py` names are in use. CI-only/CI-skipped tests use `IN_GITHUB_ACTIONS` skipif guards (`ARE_SIMULATION_FORCE_CI=1` forces the CI branch).
-- Config comes from `.env` (copy `example.env`); both the Python side and Vite read it. Key vars: `ARE_SCENARIO_DIRECTORIES`, server/client host+port, SSL cert paths (presence flips http→https), `LLAMA_API_KEY`, `HF_TOKEN`.
+- Config comes from `.env` (copy `example.env`); both the Python side and Vite read it. Key vars: server/client host+port, SSL cert paths (presence flips http→https), `LLAMA_API_KEY`, `HF_TOKEN`. (`ARE_SCENARIO_DIRECTORIES` in `example.env` is vestigial — nothing in the open-source code reads it; scenario sources are the built-in registry, the `are.simulation.scenarios` entry-point group, `--scenario-file`, and `hf://` URLs.)
 - This repo is a sync of Meta's internal codebase — PRs are reviewed and merged internally first (see CONTRIBUTING.md; CLA required).
