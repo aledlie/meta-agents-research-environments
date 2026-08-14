@@ -56,6 +56,21 @@ uv run --project runner --python 3.12 gaia2-runner run-config \
   --config runner/examples/quickstart_claude_code.toml
 ```
 
+## Benchmarking a custom persona
+
+Mount any Claude Code subagent manifest (or bare markdown system prompt) at
+`/opt/claude-persona.md` to benchmark that persona on Gaia2. YAML
+frontmatter is stripped; the body is placed *before* the Gaia2 operational
+rules in the appended system prompt, so environment rules win conflicts.
+
+```toml
+[agent]
+volumes = ["/path/to/my-agent.md:/opt/claude-persona.md:ro"]
+```
+
+Override the in-container path with `CLAUDE_PERSONA_FILE`. Without a mount,
+the container runs plain Claude Code.
+
 ## Env vars (worker tuning)
 
 | Var | Default | Meaning |
@@ -65,6 +80,7 @@ uv run --project runner --python 3.12 gaia2-runner run-config \
 | `CLAUDE_MAX_TURNS` | unset | Passed as `claude --max-turns` when set |
 | `CLAUDE_LOG_LEVEL` | `INFO` | Worker log level |
 | `THINKING` | — | Accepted for config compatibility; Claude Code thinks adaptively |
+| `CLAUDE_PERSONA_FILE` | `/opt/claude-persona.md` | Optional persona/system-prompt mount (see above) |
 
 ## Artifacts
 

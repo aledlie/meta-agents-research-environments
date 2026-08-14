@@ -54,6 +54,7 @@ from datetime import datetime, timezone
 
 WORKER_SOCK = os.environ.get("CLAUDE_WORKER_SOCK", "/tmp/claude-worker.sock")
 AGENTS_MD = os.path.expanduser("~/AGENTS.md")
+PERSONA_FILE = os.environ.get("CLAUDE_PERSONA_FILE", "/opt/claude-persona.md")
 TRACE_FILE = os.environ.get("GAIA2_TRACE_FILE", "/tmp/trace.jsonl")
 _FAKETIME_FILE = "/tmp/faketime.rc"
 _FAKETIME_BASH = "/home/agent/bin/bash"
@@ -165,6 +166,39 @@ def _read_system_prompt() -> str:
         return ""
 
 
+def _read_persona() -> str:
+    """Optional agent persona prepended to the system prompt.
+
+    Mount a Claude Code subagent manifest (or any markdown system prompt)
+    at PERSONA_FILE — e.g. via ``[agent].volumes`` in the run config — to
+    benchmark that persona on Gaia2. YAML frontmatter, if present, is
+    stripped; the body becomes the leading system-prompt block. The Gaia2
+    operational rules (AGENTS.md) are appended after it, so environment
+    rules win conflicts.
+    """
+    try:
+        with open(PERSONA_FILE) as f:
+            text = f.read()
+    except OSError as e:
+        log.debug("no persona file at %s: %s", PERSONA_FILE, e)
+        return ""
+    # Strip YAML frontmatter: an opening --- line and everything through the
+    # closing --- line. Line-based so CRLF endings and a missing trailing
+    # newline don't leak metadata into the prompt.
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                text = "\n".join(lines[i + 1 :])
+                break
+        else:
+            log.warning("persona frontmatter has no closing '---'; keeping as-is")
+    text = text.strip()
+    if text:
+        log.info("persona loaded from %s (%d chars)", PERSONA_FILE, len(text))
+    return text
+
+
 def _sim_now() -> str:
     """Current simulated time from faketime.rc, or '' when not simulating."""
     try:
@@ -222,6 +256,11 @@ class ClaudeRunner:
     def __init__(self) -> None:
         self.claude_bin = _find_claude()
         self.system_prompt = _read_system_prompt()
+        persona = _read_persona()
+        if persona:
+            # Persona (identity) first, Gaia2 operational rules after, so
+            # environment rules take precedence on conflicts.
+            self.system_prompt = f"{persona}\n\n{self.system_prompt}"
         self.model = os.environ.get("MODEL", "")
         self.max_turns = os.environ.get("CLAUDE_MAX_TURNS", "")
         self.timeout = int(os.environ.get("CLAUDE_RUN_TIMEOUT", "780"))
