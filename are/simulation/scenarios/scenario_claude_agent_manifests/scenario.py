@@ -35,7 +35,7 @@ this scenario now fails rather than scores. Raise the budget for runs like it::
 import logging
 import os
 import re
-from dataclasses import field
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from are.simulation.apps.agent_user_interface import AgentUserInterface
@@ -44,6 +44,8 @@ from are.simulation.scenarios.scenario import Scenario, ScenarioValidationResult
 from are.simulation.scenarios.utils import validation_utils
 from are.simulation.scenarios.utils.registry import register_scenario
 from are.simulation.types import AbstractEnvironment, CapabilityTag, EventRegisterer
+
+logger = logging.getLogger(__name__)
 
 MANIFEST_DIR_ENV = "CLAUDE_AGENTS_DIR"
 DEFAULT_MANIFEST_DIR = "~/.claude/agents"
@@ -98,6 +100,14 @@ def _parse_frontmatter(content: str) -> dict[str, str] | None:
     return fields
 
 
+@dataclass(frozen=True)
+class _ManifestFacts:
+    """What a manifest's own frontmatter declares, as the report must state it."""
+
+    tools: list[str]
+    model: str
+
+
 def _declared_tools(frontmatter: dict[str, str]) -> list[str]:
     raw = frontmatter.get("tools", "")
     # `tools: *` and prose grants ("All tools") name nothing checkable.
@@ -113,9 +123,9 @@ class ScenarioClaudeAgentManifests(Scenario):
     start_time: float | None = 0
     tags: tuple[CapabilityTag, ...] = (CapabilityTag.Exploration,)
 
-    manifest_names: list[str] = field(default_factory=list)
-    # name -> {"tools": [...], "model": "..."} as declared in the file itself.
-    manifest_facts: dict[str, dict] = field(default_factory=dict)
+    # Manifest name -> what the file itself declares. Insertion-ordered, so this
+    # doubles as the scored set; there is deliberately no parallel name list.
+    manifest_facts: dict[str, _ManifestFacts] = field(default_factory=dict)
 
     def init_and_populate_apps(self, *args, **kwargs) -> None:
         fs = SandboxLocalFileSystem(sandbox_dir=kwargs.get("sandbox_dir", None))
@@ -123,32 +133,28 @@ class ScenarioClaudeAgentManifests(Scenario):
 
         src = _manifest_dir()
         fs.makedirs("agents", exist_ok=True)
-        self.manifest_names = []
         self.manifest_facts = {}
         for path in sorted(src.glob("*.md")):
             try:
                 content = path.read_text(encoding="utf-8", errors="replace")
             except OSError as e:
-                logging.getLogger(__name__).warning(
-                    "skipping unreadable manifest %s: %s", path, e
-                )
+                logger.warning("skipping unreadable manifest %s: %s", path, e)
                 continue
             # Every .md reaches the sandbox; only frontmatter-bearing ones score.
             fs.write_text(f"agents/{path.name}", content)
             frontmatter = _parse_frontmatter(content)
             if frontmatter is None:
-                logging.getLogger(__name__).info(
+                logger.info(
                     "%s has no frontmatter — loaded but not scored as a manifest",
                     path.name,
                 )
                 continue
-            self.manifest_names.append(path.stem)
-            self.manifest_facts[path.stem] = {
-                "tools": _declared_tools(frontmatter),
-                "model": frontmatter.get("model", ""),
-            }
+            self.manifest_facts[path.stem] = _ManifestFacts(
+                tools=_declared_tools(frontmatter),
+                model=frontmatter.get("model", ""),
+            )
 
-        if not self.manifest_names:
+        if not self.manifest_facts:
             raise RuntimeError(
                 f"No *.md manifests with frontmatter found in {src} — "
                 f"set {MANIFEST_DIR_ENV}"
@@ -196,7 +202,7 @@ class ScenarioClaudeAgentManifests(Scenario):
 
         self.events = [user_request, oracle_response]
 
-    def _audited(self, name: str, report: str) -> bool:
+    def _audited(self, name: str, report: str, headings: list[tuple[int, str]]) -> bool:
         """True when the report states what this manifest actually declares.
 
         Naming an agent is not auditing it: manifests cross-reference each other
@@ -205,14 +211,20 @@ class ScenarioClaudeAgentManifests(Scenario):
         discriminator is grounded facts — near the name, the report must give the
         model the file declares, or enough of the tools it declares.
         """
-        facts = self.manifest_facts.get(name, {})
-        tools: list[str] = facts.get("tools", [])
-        model: str = facts.get("model", "")
-        needed = max(1, int(len(tools) * TOOL_MATCH_RATIO)) if tools else 0
-        others = [n for n in self.manifest_names if n != name]
-        headings = [(m.start(), m.group(0)) for m in re.finditer(r"\n#{1,6}[^\n]*", report)]
+        facts = self.manifest_facts[name]
+        tools = facts.tools
+        model = facts.model
+        name_re = re.compile(rf"\b{re.escape(name)}\b")
+        # One alternation over the other manifest names, compiled once per
+        # manifest, rather than a search per name at every mention.
+        others = [n for n in self.manifest_facts if n != name]
+        others_re = (
+            re.compile("|".join(rf"\b{re.escape(o)}\b" for o in others))
+            if others
+            else None
+        )
 
-        for match in re.finditer(rf"\b{re.escape(name)}\b", report):
+        for match in name_re.finditer(report):
             # Skip mentions that sit inside *another* agent's section. Manifests
             # cross-reference each other by design ("hands findings to
             # auto-error-resolver"), and such a mention is followed by the host
@@ -224,9 +236,13 @@ class ScenarioClaudeAgentManifests(Scenario):
                 (text for start, text in reversed(headings) if start <= match.start()),
                 None,
             )
-            if owner is not None and not re.search(rf"\b{re.escape(name)}\b", owner):
-                if any(re.search(rf"\b{re.escape(o)}\b", owner) for o in others):
-                    continue
+            if (
+                owner is not None
+                and not name_re.search(owner)
+                and others_re is not None
+                and others_re.search(owner)
+            ):
+                continue
             window = report[match.end() : match.end() + FACT_WINDOW_CHARS]
             # Bound the window to this agent's own section, or the fact search
             # runs on into the next one and credits *that* agent's tool list to
@@ -242,23 +258,18 @@ class ScenarioClaudeAgentManifests(Scenario):
             heading = re.search(r"\n#{1,6}\s", window)
             if heading:
                 window = window[: heading.start()]
-            else:
-                ends = [
-                    m.start()
-                    for m in (
-                        re.search(rf"\b{re.escape(o)}\b", window) for o in others
-                    )
-                    if m
-                ]
-                if ends:
-                    window = window[: min(ends)]
+            elif others_re is not None:
+                # Earliest match of any other name — the same boundary the
+                # per-name minimum produced, in one pass.
+                end = others_re.search(window)
+                if end:
+                    window = window[: end.start()]
             if model and re.search(rf"\b{re.escape(model)}\b", window):
                 return True
             if tools:
+                needed = max(1, int(len(tools) * TOOL_MATCH_RATIO))
                 hit = sum(
-                    1
-                    for tool in tools
-                    if re.search(rf"\b{re.escape(tool)}\b", window)
+                    1 for tool in tools if re.search(rf"\b{re.escape(tool)}\b", window)
                 )
                 if hit >= needed:
                     return True
@@ -288,10 +299,14 @@ class ScenarioClaudeAgentManifests(Scenario):
                     ),
                 )
 
-        # 2. Substantive coverage, grounded in each file's own frontmatter.
-        audited = [n for n in self.manifest_names if self._audited(n, report)]
-        missing = [n for n in self.manifest_names if n not in audited]
-        threshold = max(1, int(len(self.manifest_names) * AUDIT_COVERAGE_THRESHOLD))
+        # 2. Substantive coverage, grounded in each file's own frontmatter. The
+        #    heading index is scanned once and shared across every manifest.
+        headings = [
+            (m.start(), m.group(0)) for m in re.finditer(r"\n#{1,6}[^\n]*", report)
+        ]
+        audited = {n for n in self.manifest_facts if self._audited(n, report, headings)}
+        missing = [n for n in self.manifest_facts if n not in audited]
+        threshold = max(1, int(len(self.manifest_facts) * AUDIT_COVERAGE_THRESHOLD))
 
         # 3. The task asks for a total; a report that states the wrong one has
         #    miscounted its own coverage, which is the failure being guarded.
@@ -305,16 +320,16 @@ class ScenarioClaudeAgentManifests(Scenario):
             )
             for m in re.findall(pattern, report, re.IGNORECASE)
         }
-        count_ok = len(self.manifest_names) in counts
+        count_ok = len(self.manifest_facts) in counts
         count_note = (
             "total count stated correctly"
             if count_ok
-            else f"no stated total matching {len(self.manifest_names)} (saw {sorted(counts) or 'none'})"
+            else f"no stated total matching {len(self.manifest_facts)} (saw {sorted(counts) or 'none'})"
         )
 
         success = len(audited) >= threshold and count_ok
         rationale = (
-            f"{len(audited)}/{len(self.manifest_names)} manifests substantively "
+            f"{len(audited)}/{len(self.manifest_facts)} manifests substantively "
             f"audited (need {threshold}); {count_note}"
         )
         if missing:
