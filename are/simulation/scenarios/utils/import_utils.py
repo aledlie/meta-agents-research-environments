@@ -28,12 +28,11 @@ def import_scenario(scenario_file: str) -> Type[Scenario]:
 
     m_scenarios = inspect.getmembers(
         m,
-        lambda obj: (
+        lambda obj: bool(
             inspect.isclass(obj)
             and obj.__module__
             == m.__name__  # ignore classes that are imported from other modules
-            and hasattr(obj, "scenario_id")
-            and obj.scenario_id
+            and getattr(obj, "scenario_id", None)
         ),
     )
     if len(m_scenarios) != 1:

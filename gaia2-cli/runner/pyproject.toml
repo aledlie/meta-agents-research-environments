@@ -19,7 +19,7 @@ dependencies = [
 gaia2-runner = "gaia2_runner.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0"]
+dev = ["pytest>=7.0", "mypy>=2.3"]
 
 [tool.setuptools.packages.find]
 include = ["gaia2_runner*"]
