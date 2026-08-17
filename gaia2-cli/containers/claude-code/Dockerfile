@@ -52,6 +52,10 @@ RUN chown -R gaia2:gaia2 /var/gaia2 && \
 
 # ── Non-root agent user ───────────────────────────────────────────────
 RUN useradd -m -s /bin/bash -u 1000 agent
+# Pre-create ~/.claude owned by agent so runtime mounts inside it (e.g.
+# -v <skills>:/home/agent/.claude/skills:ro) don't leave a root-owned
+# parent that blocks Claude Code's session writes (~/.claude/projects).
+RUN mkdir -p /home/agent/.claude && chown -R agent:agent /home/agent/.claude
 
 # ── Setuid Gaia2 wrapper (compiled from gaia2-exec.c in builder stage) ─────
 COPY --from=gaia2-exec-builder /tmp/gaia2-exec /usr/local/bin/gaia2-exec

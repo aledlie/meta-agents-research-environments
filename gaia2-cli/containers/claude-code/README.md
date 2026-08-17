@@ -71,6 +71,23 @@ volumes = ["/path/to/my-agent.md:/opt/claude-persona.md:ro"]
 Override the in-container path with `CLAUDE_PERSONA_FILE`. Without a mount,
 the container runs plain Claude Code.
 
+## Benchmarking a skill library
+
+Mount a directory of Claude Code skills (each a `<name>/SKILL.md`) at
+`/home/agent/.claude/skills` to make them discoverable via the Skill tool:
+
+```toml
+[agent]
+volumes = ["/path/to/skills:/home/agent/.claude/skills:ro"]
+```
+
+The image pre-creates `/home/agent/.claude` owned by the agent user so this
+mount doesn't leave behind a root-owned parent directory that would block
+Claude Code's session writes (`~/.claude/projects`, needed for `--resume`).
+Note that mounted skills add their metadata to every run's context whether
+or not they fire — benchmark against a no-mount baseline to measure the
+carrying cost.
+
 ## Env vars (worker tuning)
 
 | Var | Default | Meaning |
