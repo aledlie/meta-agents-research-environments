@@ -181,3 +181,7 @@ workspace*
 **/node_modules
 benchmark_stats.json
 gaia2_results
+
+# Claude Code local config (may contain MCP server credentials)
+.claude.json
+.claude/settings.local.json
