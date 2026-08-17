@@ -5,6 +5,8 @@
 # the root directory of this source tree.
 
 
+import logging
+import os
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -18,6 +20,39 @@ from are.simulation.agents.default_agent.prompts import (
     DEFAULT_ARE_SIMULATION_APP_AGENT_REACT_JSON_SYSTEM_PROMPT,
     DEFAULT_ARE_SIMULATION_REACT_JSON_SYSTEM_PROMPT,
 )
+
+MAX_ITERATIONS_ENV = "ARE_MAX_ITERATIONS"
+DEFAULT_MAX_ITERATIONS = 80
+
+
+def max_iterations() -> int:
+    """ReAct iteration budget, overridable per run via ``ARE_MAX_ITERATIONS``.
+
+    The default is deliberately unchanged: it is a benchmark parameter, and
+    raising it globally would silently alter gaia2 results by letting agents
+    that previously ran out of budget finish. Scenarios that legitimately need a
+    longer loop — a report over dozens of files, say — opt in per run instead.
+
+    An unparseable or non-positive value falls back to the default with a
+    warning rather than raising: an env-var typo should not abort a benchmark
+    that would otherwise run correctly.
+    """
+    raw = os.environ.get(MAX_ITERATIONS_ENV)
+    if raw is None:
+        return DEFAULT_MAX_ITERATIONS
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value <= 0:
+        logging.getLogger(__name__).warning(
+            "ignoring %s=%r — expected a positive integer, using %d",
+            MAX_ITERATIONS_ENV,
+            raw,
+            DEFAULT_MAX_ITERATIONS,
+        )
+        return DEFAULT_MAX_ITERATIONS
+    return value
 
 
 class AbstractAgentConfigBuilder(ABC):
@@ -50,7 +85,7 @@ class AgentConfigBuilder(AbstractAgentConfigBuilder):
                         system_prompt=str(
                             DEFAULT_ARE_SIMULATION_REACT_JSON_SYSTEM_PROMPT
                         ),
-                        max_iterations=80,
+                        max_iterations=max_iterations(),
                     ),
                 )
 
@@ -70,7 +105,7 @@ class AppAgentConfigBuilder(AbstractAgentConfigBuilder):
                     system_prompt=str(
                         DEFAULT_ARE_SIMULATION_APP_AGENT_REACT_JSON_SYSTEM_PROMPT
                     ),
-                    max_iterations=80,
+                    max_iterations=max_iterations(),
                 )
             case _:
                 raise ValueError(f"Sub agent {agent_name} not found")
